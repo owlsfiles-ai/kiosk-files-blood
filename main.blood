@@ -52,7 +52,8 @@ fn join_path(dir: str, name: str) -> str {
     out
 }
 
-fn walk(root: str, dir: str, mut lines: Vec<str>) needs { std.sys.Fs } {
+fn walk(root: str, dir: str, mut lines: Vec<str>, depth: u64) needs { std.sys.Fs } {
+    if depth > 32 { return }
     let listing = try { std.sys.Fs.list_lossless(dir)? } catch {
         std.sys.IoError {} => return,
     }
@@ -62,7 +63,7 @@ fn walk(root: str, dir: str, mut lines: Vec<str>) needs { std.sys.Fs } {
             std.sys.IoError {} => continue,
         }
         if st.kind == .Dir {
-            walk(root, path, mut lines)
+            walk(root, path, mut lines, depth + 1)
         } else {
             let data = try { std.sys.Fs.read(path)? } catch {
                 std.sys.IoError {} => continue,
@@ -101,7 +102,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 return 1
             }
             let lines: Vec<str> = []
-            walk(args[1], args[1], mut lines)
+            walk(args[1], args[1], mut lines, 0)
             lines.sort()
             let out = ""
             for line in lines {
