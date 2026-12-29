@@ -1,0 +1,152 @@
+/// kiosk-files-blood — file-set manifest for kiosk deployments.
+/// NEW tool, not a port: upstream ventoy/KioskFiles contains only
+/// a LICENSE file, so there is nothing to adopt. Checksums here
+/// are FNV-1a 32-bit (fast change detection, NOT cryptographic);
+/// the Rust edition uses SHA-256.
+/// Blood is early pre-alpha; pinned to 0.0.26.
+namespace kiosk_files_blood
+
+fn xor_low_byte(a: u64, b: u64) -> u64 {
+    // XOR of the low 8 bits, arithmetic only (Blood has no ^ here).
+    let low = a % 256
+    let result: u64 = 0
+    let bit: u64 = 1
+    let i: u64 = 0
+    loop {
+        if i >= 8 { break }
+        let abit = (low / bit) % 2
+        let bbit = (b / bit) % 2
+        if abit != bbit { result += bit }
+        bit = bit * 2
+        i += 1
+    }
+    a - low + result
+}
+
+pub fn fnv1a32(data: Vec<u8>) -> u64 {
+    let hash: u64 = 2166136261
+    for b in data {
+        hash = xor_low_byte(hash, b.to_u64())
+        hash = (hash * 16777619) % 4294967296
+    }
+    hash
+}
+
+pub fn hex8(v: u64) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    let shift: u64 = 268435456
+    loop {
+        if shift == 0 { break }
+        let d = (v / shift) % 16
+        out.push(digits[d..d + 1].clone())
+        shift = shift / 16
+    }
+    out
+}
+
+fn join_path(dir: str, name: str) -> str {
+    let out = dir.clone()
+    if !dir.ends_with("/") { out.push("/") }
+    out.push(name)
+    out
+}
+
+fn walk(root: str, dir: str, mut lines: Vec<str>) needs { std.sys.Fs } {
+    let listing = try { std.sys.Fs.list_lossless(dir)? } catch {
+        std.sys.IoError {} => return,
+    }
+    for e in listing.entries {
+        let path = join_path(dir, e.name)
+        let st = try { std.sys.Fs.stat(path)? } catch {
+            std.sys.IoError {} => continue,
+        }
+        if st.kind == .Dir {
+            walk(root, path, mut lines)
+        } else {
+            let data = try { std.sys.Fs.read(path)? } catch {
+                std.sys.IoError {} => continue,
+            }
+            let rel = if path.starts_with(root) {
+                let trimmed = path[root.len()..path.len()].clone()
+                if trimmed.starts_with("/") {
+                    trimmed[1..trimmed.len()].clone()
+                } else { trimmed }
+            } else { path.clone() }
+            let line = hex8(fnv1a32(data))
+            line.push("  ")
+            std.text.push_u64(mut line, data.len())
+            line.push("  ")
+            line.push(rel)
+            lines.push(line)
+        }
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let raw = std.os.args()
+        let args = if raw.len() > 0 && raw[0].contains("kiosk-files") {
+            raw.slice(1, raw.len())
+        } else { raw }
+        if args.len() >= 2 && args[0] == "manifest" {
+            let st = try { std.sys.Fs.stat(args[1])? } catch {
+                std.sys.IoError {} => {
+                    std.sys.Stdio.eprintln("error: cannot stat directory")
+                    return 1
+                },
+            }
+            if st.kind != .Dir {
+                std.sys.Stdio.eprintln("error: not a directory")
+                return 1
+            }
+            let lines: Vec<str> = []
+            walk(args[1], args[1], mut lines)
+            lines.sort()
+            let out = ""
+            for line in lines {
+                out.push(line)
+                out.push("\n")
+            }
+            if args.len() >= 3 {
+                std.sys.Fs.write_atomic(args[2], std.bytes.of_str(out))?
+                let msg = "wrote manifest for "
+                std.text.push_u64(mut msg, lines.len())
+                msg.push(" files to ")
+                msg.push(args[2])
+                msg.push("\n")
+                std.sys.Stdio.write_out(msg)?
+            } else {
+                std.sys.Stdio.write_out(out)?
+            }
+            0
+        } else if args.len() >= 2 && args[0] == "checksum" {
+            let data = std.sys.Fs.read(args[1])?
+            let out = hex8(fnv1a32(data))
+            out.push("  ")
+            out.push(args[1])
+            out.push("\n")
+            std.sys.Stdio.write_out(out)?
+            0
+        } else if args.len() >= 1 && args[0] == "--version" {
+            std.sys.Stdio.write_out("kiosk-files-blood 0.1.0\n")?
+            0
+        } else {
+            std.sys.Stdio.eprintln("kiosk-files-blood 0.1.0 — usage: manifest <dir> [out-file] | checksum <file>")
+            2
+        }
+    }
+}
+
+test "fnv1a32 vectors" {
+    // Published FNV-1a 32 test vectors.
+    assert fnv1a32([]) == 2166136261
+    assert hex8(fnv1a32(std.bytes.of_str("a"))) == "e40c292c"
+    assert hex8(fnv1a32(std.bytes.of_str("foobar"))) == "bf9cf968"
+}
+
+test "hex8 padding" {
+    assert hex8(0) == "00000000"
+    assert hex8(255) == "000000ff"
+    assert hex8(4294967295) == "ffffffff"
+}

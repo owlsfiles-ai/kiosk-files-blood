@@ -1,0 +1,5 @@
+Package {
+    name: "kiosk_files_blood"
+    version: "0.1.0"
+    entry: "kiosk_files_blood.main"
+}
